@@ -25,6 +25,7 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 - README: gamify is presented as a backend for web, mobile, desktop and Telegram games, with a Login section on the providers and on writing your own `auth.Provider`.
 
 ### Upgrade notes
+- Dependencies: `pressly/goose/v3` 3.28.0 → 3.30.2, which drops a requirement on `pierrec/lz4/v4` v4.1.29, a version its author retracted (it drops data after a partial read). This raises the minimum `jackc/pgx/v5` to 5.12.0, `google.golang.org/grpc` to 1.85.0 and several `golang.org/x` modules in brands' builds.
 - No breaking API change. `auth/password` adds a migration, run by `password.New` only when a brand uses it.
 - On Postgres, a post or void retried with a different amount now fails as it always did on TigerBeetle; a caller that relied on it passing has a bug to fix.
 
