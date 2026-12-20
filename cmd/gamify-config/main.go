@@ -27,7 +27,10 @@ func main() {
 	switch {
 	case *check:
 	case *out == "":
-		os.Stdout.Write(c.CentrifugoJSON())
+		if _, err := os.Stdout.Write(c.CentrifugoJSON()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	default:
 		if err := os.WriteFile(*out, c.CentrifugoJSON(), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, err)

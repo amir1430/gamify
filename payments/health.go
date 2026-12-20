@@ -79,7 +79,7 @@ func (s *Service) runReceiver(ctx context.Context, name string) error {
 		return err
 	}
 	if err == nil {
-		err = errors.New("Run returned")
+		err = errors.New("Run returned") //nolint:staticcheck // ST1005: names the Run method
 	}
 	s.note(name, "deposit", err)
 	s.mu.Lock()
