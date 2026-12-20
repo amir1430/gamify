@@ -66,6 +66,30 @@ jobs:
       - name: go test
         run: go test -race ./...
 
+  # Brands import gamify: a tagged version's exported API and migrations are frozen.
+  semver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Last release
+        id: base
+        run: echo "tag=$(git describe --tags --abbrev=0 --match 'v*')" >> "$GITHUB_OUTPUT"
+      - name: Committed migrations unchanged
+        run: |
+          changed=$(git diff --name-status --diff-filter=MDR "${{ steps.base.outputs.tag }}" HEAD | grep '/migrations/' || true)
+          if [ -n "$changed" ]; then
+            echo "::error::Migrations released in ${{ steps.base.outputs.tag }} were edited, deleted or renamed. Add a new migration instead:"
+            echo "$changed"
+            exit 1
+          fi
+      - name: API compatible (gorelease)
+        run: go run golang.org/x/exp/cmd/gorelease@latest -base=${{ steps.base.outputs.tag }}
+
   admin-ui:
     runs-on: ubuntu-latest
     steps:

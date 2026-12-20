@@ -21,6 +21,7 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
   - `auth/password`: email and password accounts in their own tables (goose table `goose_auth_password`). argon2id, a lockout after `MaxFails` wrong passwords, `Routes` for sign-up and, with a brand-supplied `Send`, email verification, forgot and reset with one-time hashed tokens; `RequireVerified` optional.
 - Sample binary: `AUTH_GUEST`, `AUTH_PASSWORD`, `AUTH_GOOGLE_CLIENT_IDS`, `AUTH_APPLE_CLIENT_IDS`, `AUTH_MICROSOFT_TENANT`/`_CLIENT_IDS`, `AUTH_OIDC_ISSUER`/`_CLIENT_IDS`/`_NAME`.
 - `docker-compose.yml`: `TG_BOT_TOKEN` is optional; the app gets the new `AUTH_*` variables.
+- Releases: each tag gets a GitHub release whose notes are its CHANGELOG section, and the sample binary is published as `ghcr.io/amir1430/gamify:<version>` (and `:<major>.<minor>`). Pull requests are checked against the last release with `gorelease` (no exported API break) and for edits to migrations that release shipped.
 - README: gamify is presented as a backend for web, mobile, desktop and Telegram games, with a Login section on the providers and on writing your own `auth.Provider`.
 
 ### Upgrade notes
