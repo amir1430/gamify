@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/amir1430/gamify/ledger"
@@ -172,6 +173,9 @@ func payouts(c QueueConfig, m Match) (wins []ledger.PotWin, refund bool, err err
 	best := slices.Min(ranks)
 	if c.DrawRefund && slices.Max(ranks) == best {
 		return nil, true, nil
+	}
+	if m.Stake > math.MaxInt64/int64(len(m.Players)) {
+		return nil, false, fmt.Errorf("%w: match %d", ledger.ErrPotOverflow, m.ID)
 	}
 	pot := m.Stake * int64(len(m.Players))
 	left := pot - ledger.FeeOf(pot, m.FeeBP)

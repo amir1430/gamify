@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 )
 
 // PvP pots: every entry is a pending transfer user -> pot, so the amount leaves the balance at once.
@@ -16,8 +18,29 @@ const FeeBP = 500
 func Fee(pot int64) int64 { return FeeOf(pot, FeeBP) }
 
 // FeeOf is the house's cut of a pot at bp basis points, rounded up. A product that sets its own cut
-// per pot (SettlePotFee, SettlePoolFee) passes bp; 0 is no fee.
-func FeeOf(pot, bp int64) int64 { return (pot*bp + 9999) / 10000 }
+// per pot (SettlePotFee, SettlePoolFee) passes bp; 0 is no fee. The product is taken in math/big, so
+// any pot works; with bp in 0..10_000 (SettlePotFee and SettlePoolFee refuse others) the fee is at
+// most the pot.
+func FeeOf(pot, bp int64) int64 {
+	n := new(big.Int).Mul(big.NewInt(pot), big.NewInt(bp))
+	return n.Quo(n.Add(n, big.NewInt(9999)), big.NewInt(10000)).Int64()
+}
+
+// ErrPotOverflow: a pot whose entries or winners add up past int64.
+var ErrPotOverflow = errors.New("ledger: pot amounts overflow int64")
+
+// sumPot adds a pot's amounts, refusing a sum past int64 instead of wrapping.
+func sumPot[T any](potID int64, xs []T, amount func(T) int64) (int64, error) {
+	var sum int64
+	for _, x := range xs {
+		a := amount(x)
+		if a > 0 && sum > math.MaxInt64-a {
+			return 0, fmt.Errorf("%w: pot %d", ErrPotOverflow, potID)
+		}
+		sum += a
+	}
+	return sum, nil
+}
 
 // ErrBadFee: a fee outside 0..10_000 basis points.
 var ErrBadFee = errors.New("ledger: fee basis points outside 0..10000")
@@ -112,12 +135,13 @@ func (l *Ledger) SettlePotFee(ctx context.Context, g Game, c Currency, potID, fe
 	if len(winners) > MaxPotWinners {
 		return 0, fmt.Errorf("%w: pot %d: %d", ErrTooManyWinners, potID, len(winners))
 	}
-	var pot, won int64
-	for _, e := range entries {
-		pot += e.Amount
+	pot, err := sumPot(potID, entries, func(e PotEntry) int64 { return e.Amount })
+	if err != nil {
+		return 0, err
 	}
-	for _, w := range winners {
-		won += w.Amount
+	won, err := sumPot(potID, winners, func(w PotWin) int64 { return w.Amount })
+	if err != nil {
+		return 0, err
 	}
 	fee := FeeOf(pot, feeBP)
 	if len(winners) == 0 || won != pot-fee {
@@ -199,12 +223,13 @@ func (l *Ledger) SettlePoolFee(ctx context.Context, g Game, c Currency, potID, f
 	if err := checkFeeBP(feeBP); err != nil {
 		return 0, err
 	}
-	var pot, won int64
-	for _, e := range entries {
-		pot += e.Amount
+	pot, err := sumPot(potID, entries, func(e PotEntry) int64 { return e.Amount })
+	if err != nil {
+		return 0, err
 	}
-	for _, s := range shares {
-		won += s.Amount
+	won, err := sumPot(potID, shares, func(s PotShare) int64 { return s.Amount })
+	if err != nil {
+		return 0, err
 	}
 	fee := FeeOf(pot, feeBP)
 	if len(shares) == 0 || won != pot-fee {
