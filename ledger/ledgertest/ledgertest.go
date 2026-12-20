@@ -181,6 +181,12 @@ func driverSuite(t *testing.T, d ledger.Driver) {
 			Flags: ledger.Flags{PostPending: true}}
 		expect(results(post), ledger.ResultOK)
 		expect(results(post), ledger.ResultExists)
+		// A retried post is compared on what it moved: AmountMax is the whole hold, 70.
+		retry := post
+		retry.Amount = 69
+		expect(results(retry), ledger.ResultExistsDifferent)
+		retry.Amount = ledger.AmountMax
+		expect(results(retry), ledger.ResultExists)
 		post2 := post
 		post2.ID = tid()
 		expect(results(post2), ledger.ResultPendingAlreadyPosted)
@@ -197,6 +203,19 @@ func driverSuite(t *testing.T, d ledger.Driver) {
 		void.ID, void.PendingID = tid(), hold2.ID
 		expect(results(void), ledger.ResultOK)
 		want(t, "released", spendable(user), 30)
+		// A retried void: 0 or the hold's amount is the same void, another amount isn't.
+		retry = void
+		retry.Amount = 20
+		expect(results(retry), ledger.ResultExists)
+		retry.Amount = 5
+		expect(results(retry), ledger.ResultExistsDifferent)
+		// The fields and the amount are checked before the hold's state.
+		late := ledger.Transfer{ID: tid(), PendingID: hold2.ID, Amount: 21, Flags: ledger.Flags{PostPending: true}}
+		expect(results(late), ledger.ResultExceedsPendingAmount)
+		late.ID, late.Amount, late.Code = tid(), 1, code+1
+		expect(results(late), ledger.ResultPendingDifferent)
+		late.ID, late.Code = tid(), 0
+		expect(results(late), ledger.ResultPendingAlreadyVoided)
 		want(t, "user pending", bal(user).DebitsPending, 0)
 
 		missing := void
@@ -213,6 +232,14 @@ func driverSuite(t *testing.T, d ledger.Driver) {
 		part.ID, part.Amount = tid(), 10
 		expect(results(part), ledger.ResultOK)
 		want(t, "partial post", spendable(user), 20)
+		// Retried with another amount, the whole hold included, it isn't the same post.
+		for _, a := range []uint64{30, ledger.AmountMax} {
+			retry = part
+			retry.Amount = a
+			expect(results(retry), ledger.ResultExistsDifferent)
+		}
+		expect(results(part), ledger.ResultExists)
+		want(t, "partial post retried", spendable(user), 20)
 
 		// Hold and post in one linked batch.
 		h := xfer(tid(), user, house, 5, ledger.Flags{Pending: true, Linked: true})

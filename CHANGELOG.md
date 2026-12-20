@@ -8,6 +8,11 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 ### Fixed
 - `restrict`: a `method?field=value` block matches the field's name case-insensitively, as `encoding/json` does when a handler decodes the payload into a struct. Before, a blocked player could send `{"Game":"chess"}` (or `{"game":"dice","GAME":"chess"}`) and reach the handler's `game` field unblocked. With several spellings of the field in one payload, any one matching blocks the call.
 - `admin`: wrong TOTP enrolment codes are audited (`login.fail`, reason `enrol_code`) and limited: the 5th since the login (`maxLoginFails`) ends the enrolment (429 `enrol_ended`), deleting the `mfa=false` session and its pending secret, so the next try needs the password again. Before, `POST /api/totp/enrol` took unlimited guesses for the session's whole life, unaudited, so a session token leaked before enrolment could brute-force the six digits into a full session.
+- `ledger/postgres`: a retried post or void is compared on its amount, as TigerBeetle does: a post's `AmountMax` or a void's 0 stands for the whole hold, any other amount must equal what the first one moved, else `ResultExistsDifferent`. Before, a retry of `SettleHeld` with another amount returned `exists` on Postgres, so the caller believed the new amount was charged, while TigerBeetle refused it. A post or void also checks its fields and amount before whether the hold is already posted or voided, in TigerBeetle's order. (#3)
+- `ledger/tigerbeetle`: TigerBeetle's `pending_transfer_has_different_*` results map to `ledger.ResultPendingDifferent`, as on Postgres, instead of keeping TigerBeetle's name.
+
+### Upgrade notes
+- No migration and no API change. On Postgres, a post or void retried with a different amount now fails as it always did on TigerBeetle; a caller that relied on it passing has a bug to fix.
 
 ## [1.3.2] - 2026-11-19
 

@@ -105,6 +105,10 @@ func result(r types.CreateTransferResult) ledger.Result {
 		return ledger.ResultPendingAlreadyVoided
 	case types.TransferExceedsPendingTransferAmount:
 		return ledger.ResultExceedsPendingAmount
+	case types.TransferPendingTransferHasDifferentDebitAccountID, types.TransferPendingTransferHasDifferentCreditAccountID,
+		types.TransferPendingTransferHasDifferentLedger, types.TransferPendingTransferHasDifferentCode,
+		types.TransferPendingTransferHasDifferentAmount:
+		return ledger.ResultPendingDifferent
 	case types.TransferExistsWithDifferentFlags, types.TransferExistsWithDifferentPendingID,
 		types.TransferExistsWithDifferentTimeout, types.TransferExistsWithDifferentDebitAccountID,
 		types.TransferExistsWithDifferentCreditAccountID, types.TransferExistsWithDifferentAmount,

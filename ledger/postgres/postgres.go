@@ -328,7 +328,11 @@ func (b *batch) apply(t ledger.Transfer) ledger.Result {
 		return ledger.ResultIDAlreadyFailed
 	}
 	if e := b.transfers[t.ID]; e != nil {
-		return exists(e.t, t)
+		var held uint64
+		if p := b.transfers[e.t.PendingID]; p != nil { // loaded with the retry's PendingID
+			held = p.t.Amount
+		}
+		return exists(e.t, t, held)
 	}
 	if f.PostPending || f.VoidPending {
 		return b.finish(t)
@@ -336,15 +340,18 @@ func (b *batch) apply(t ledger.Transfer) ledger.Result {
 	return b.move(t)
 }
 
-// exists compares a retry with the stored transfer. A post or void is identified by its pending
-// transfer, so its amount isn't compared; a balancing transfer stored what it could move.
-func exists(e, t ledger.Transfer) ledger.Result {
+// exists compares a retry with the stored transfer, as TigerBeetle does; a balancing transfer stored
+// what it could move. A post or void's amount is compared with what it moved: AmountMax (a post) or
+// 0 (a void) stands for the whole hold, held.
+func exists(e, t ledger.Transfer, held uint64) ledger.Result {
 	finishing := t.Flags.PostPending || t.Flags.VoidPending
+	whole := t.Flags.PostPending && t.Amount == ledger.AmountMax || t.Flags.VoidPending && t.Amount == 0
 	same := func(stored, got ledger.ID) bool { return stored == got || finishing && got == (ledger.ID{}) }
 	switch {
 	case e.Flags != t.Flags, e.PendingID != t.PendingID, !same(e.Debit, t.Debit), !same(e.Credit, t.Credit),
 		e.Ledger != t.Ledger && !(finishing && t.Ledger == 0), e.Code != t.Code && !(finishing && t.Code == 0),
 		!finishing && !t.Flags.BalancingDebit && e.Amount != t.Amount,
+		whole && e.Amount != held, finishing && !whole && e.Amount != t.Amount,
 		t.Flags.BalancingDebit && e.Amount > t.Amount:
 		return ledger.ResultExistsDifferent
 	}
@@ -362,10 +369,6 @@ func (b *batch) finish(t ledger.Transfer) ledger.Result {
 		return ledger.ResultPendingNotFound
 	case !p.t.Flags.Pending:
 		return ledger.ResultPendingNotPending
-	case p.state == "posted":
-		return ledger.ResultPendingAlreadyPosted
-	case p.state == "voided":
-		return ledger.ResultPendingAlreadyVoided
 	case t.Debit != (ledger.ID{}) && t.Debit != p.t.Debit, t.Credit != (ledger.ID{}) && t.Credit != p.t.Credit,
 		t.Ledger != 0 && t.Ledger != p.t.Ledger, t.Code != 0 && t.Code != p.t.Code:
 		return ledger.ResultPendingDifferent
@@ -383,6 +386,12 @@ func (b *batch) finish(t ledger.Transfer) ledger.Result {
 			return ledger.ResultExceedsPendingAmount
 		}
 		return ledger.ResultPendingDifferent
+	}
+	switch p.state { // after the fields and the amount, as TigerBeetle
+	case "posted":
+		return ledger.ResultPendingAlreadyPosted
+	case "voided":
+		return ledger.ResultPendingAlreadyVoided
 	}
 	da, ca := b.accounts[p.t.Debit], b.accounts[p.t.Credit]
 	if da == nil || ca == nil {
