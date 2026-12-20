@@ -10,12 +10,15 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 - `admin`: wrong TOTP enrolment codes are audited (`login.fail`, reason `enrol_code`) and limited: the 5th since the login (`maxLoginFails`) ends the enrolment (429 `enrol_ended`), deleting the `mfa=false` session and its pending secret, so the next try needs the password again. Before, `POST /api/totp/enrol` took unlimited guesses for the session's whole life, unaudited, so a session token leaked before enrolment could brute-force the six digits into a full session.
 - `ledger.FeeOf` takes `pot*bp` in `math/big`. In int64 it wrapped once a pot passed about 1.84e16 minor units at 500 bp (0.018 of an 18-decimal token): the house fee came out short with no error, or negative so the pot could never settle. `SettlePotFee` and `SettlePoolFee` refuse entries or winners adding up past int64 (`ErrPotOverflow`) instead of wrapping, and so does matchmaking settlement for `Stake * players`. (#4)
 - `matchmaking`: a `Numbers` rule's distance and widening are computed without overflow. Numbers come from the client, and a ticket whose number was 2^63 away from the anchor's (say `level = MinInt64` against `0`) read the distance as negative and matched past any `Diff`; with `MaxWait: Forever` and a tiny `Every` the widening could also wrap negative. (#5)
+- `ledger/postgres`: a retried post or void is compared on its amount, as TigerBeetle does: a post's `AmountMax` or a void's 0 stands for the whole hold, any other amount must equal what the first one moved, else `ResultExistsDifferent`. Before, a retry of `SettleHeld` with another amount returned `exists` on Postgres, so the caller believed the new amount was charged, while TigerBeetle refused it. A post or void also checks its fields and amount before whether the hold is already posted or voided, in TigerBeetle's order. (#3)
+- `ledger/tigerbeetle`: TigerBeetle's `pending_transfer_has_different_*` results map to `ledger.ResultPendingDifferent`, as on Postgres, instead of keeping TigerBeetle's name.
 
 ### Added
 - `ledger.ErrPotOverflow`.
 
 ### Upgrade notes
-- No migration and no breaking change.
+- No migration and no breaking API change.
+- On Postgres, a post or void retried with a different amount now fails as it always did on TigerBeetle; a caller that relied on it passing has a bug to fix.
 
 ## [1.3.2] - 2026-11-19
 
