@@ -1,6 +1,7 @@
 package matchmaking
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -178,5 +179,35 @@ func TestFormPackingFallback(t *testing.T) {
 	wantIDs(t, got, []int64{1, 2, 3})
 	if !reflect.DeepEqual(got[0].Teams, [][]int64{{201, 202}, {101, 301, 302}}) {
 		t.Fatalf("teams %v", got[0].Teams)
+	}
+}
+
+// Numbers come from clients: a distance of 2^63 or more must not wrap past Diff, nor a long wait's
+// widening past int64.
+func TestNumberRuleAllowsNoOverflow(t *testing.T) {
+	r := NumberRule{Diff: 2, Widen: 1, Every: time.Second}
+	forever := NumberRule{Diff: 2, Widen: math.MaxInt64, Every: time.Nanosecond}
+	for _, c := range []struct {
+		r    NumberRule
+		a, b int64
+		wait time.Duration
+		want bool
+	}{
+		{r, 0, 2, 0, true},
+		{r, 5, 2, 0, false},
+		{r, 5, 2, time.Second, true},
+		{r, math.MinInt64, 0, 0, false}, // |d| = 2^63 read as MinInt64 used to pass
+		{r, 0, math.MinInt64, 0, false},
+		{r, math.MinInt64 + 1, 1, 0, false},
+		{r, math.MaxInt64, math.MinInt64, 0, false},
+		{r, 3, 1, -time.Hour, true}, // a negative wait doesn't narrow below Diff
+		{forever, math.MaxInt64, math.MinInt64, time.Hour, true}, // widen saturates instead of wrapping negative
+		{NumberRule{Diff: -1, Widen: 1, Every: time.Second}, 1, 1, 0, false},
+		{NumberRule{Diff: -1, Widen: 1, Every: time.Second}, 1, 1, time.Second, true},
+		{NumberRule{Diff: 5, Widen: -1, Every: time.Second}, 0, 3, 3 * time.Second, false},
+	} {
+		if got := c.r.allows(c.a, c.b, c.wait); got != c.want {
+			t.Errorf("%+v.allows(%d, %d, %v) = %v, want %v", c.r, c.a, c.b, c.wait, got, c.want)
+		}
 	}
 }
