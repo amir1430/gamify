@@ -3,6 +3,8 @@ package matchmaking
 import (
 	"maps"
 	"math"
+	"math/big"
+	"math/bits"
 	"slices"
 	"time"
 )
@@ -188,11 +190,29 @@ func fits(c QueueConfig, anchor, t Ticket, wait time.Duration) bool {
 		return false
 	}
 	for k, r := range c.Numbers {
-		d := t.Numbers[k] - anchor.Numbers[k]
-		if max(d, -d) > r.Diff+r.Widen*int64(wait/r.Every) {
+		if !r.allows(t.Numbers[k], anchor.Numbers[k], wait) {
 			return false
 		}
 	}
 	return !c.Ranked ||
 		math.Abs(t.Rating-anchor.Rating) <= c.RatingWindow+c.RatingWiden*float64(wait/(10*time.Second))
+}
+
+// allows reports whether a and b differ by at most Diff + Widen per Every of wait. Numbers come from
+// clients, so the distance and the allowance are taken without overflow: in int64, a distance of
+// 2^63 read as negative and passed any Diff.
+func (r NumberRule) allows(a, b int64, wait time.Duration) bool {
+	dist := uint64(a) - uint64(b) // exact: |a-b| < 2^64
+	if a < b {
+		dist = uint64(b) - uint64(a)
+	}
+	steps := uint64(max(wait/r.Every, 0))
+	if r.Diff >= 0 && r.Widen >= 0 {
+		hi, lo := bits.Mul64(uint64(r.Widen), steps)
+		lo, carry := bits.Add64(lo, uint64(r.Diff), 0)
+		return hi+carry > 0 || dist <= lo // an allowance of 2^64 or more allows any distance
+	}
+	allow := new(big.Int).Mul(big.NewInt(r.Widen), new(big.Int).SetUint64(steps)) // a negative rule: rare
+	allow.Add(allow, big.NewInt(r.Diff))
+	return new(big.Int).SetUint64(dist).Cmp(allow) <= 0
 }

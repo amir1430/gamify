@@ -8,6 +8,10 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 ### Fixed
 - `restrict`: a `method?field=value` block matches the field's name case-insensitively, as `encoding/json` does when a handler decodes the payload into a struct. Before, a blocked player could send `{"Game":"chess"}` (or `{"game":"dice","GAME":"chess"}`) and reach the handler's `game` field unblocked. With several spellings of the field in one payload, any one matching blocks the call.
 - `admin`: wrong TOTP enrolment codes are audited (`login.fail`, reason `enrol_code`) and limited: the 5th since the login (`maxLoginFails`) ends the enrolment (429 `enrol_ended`), deleting the `mfa=false` session and its pending secret, so the next try needs the password again. Before, `POST /api/totp/enrol` took unlimited guesses for the session's whole life, unaudited, so a session token leaked before enrolment could brute-force the six digits into a full session.
+- `matchmaking`: a `Numbers` rule's distance and widening are computed without overflow. Numbers come from the client, and a ticket whose number was 2^63 away from the anchor's (say `level = MinInt64` against `0`) read the distance as negative and matched past any `Diff`; with `MaxWait: Forever` and a tiny `Every` the widening could also wrap negative. (#5)
+
+### Upgrade notes
+- No migration and no API change.
 
 ## [1.3.2] - 2026-11-19
 
