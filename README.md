@@ -1,10 +1,13 @@
 # gamify
 
-A white-label game platform for Telegram Mini Apps, for any kind of game: casino, battle-and-build,
-endless runners, puzzles. A brand imports gamify as a Go library, picks its drivers, configures its
-currencies and registers its own games. The platform does the parts every game needs:
+A white-label backend for online games: web, mobile, desktop and Telegram Mini Apps, for any kind
+of game: battle-and-build, endless runners, puzzles, card and board games, solo or multiplayer. A brand imports
+gamify as a Go library, picks its drivers, configures its currencies and registers its own games.
+The platform does the parts every game needs:
 
-- **Login**: Telegram Mini App initData or a brand-signed JWT; one user, many linked logins.
+- **Login**: built-in providers for guests, email and password, Google, Apple, Microsoft, any
+  OpenID Connect SSO (Okta, Auth0, Keycloak, Entra ID, Firebase…), Telegram and a brand-signed JWT,
+  or your own through one small interface; one user, many linked logins. See [Login](#login).
 - **Money**: a double-entry ledger on TigerBeetle or Postgres with TigerBeetle's semantics. Integer
   minor units, deterministic transfer IDs, overdrafts refused by the driver.
 - **Realtime**: RPCs and pushes over Centrifugo.
@@ -28,6 +31,7 @@ module github.com/amir1430/gamify
 - [Quick start: run the sample](#quick-start-run-the-sample)
 - [Build a brand with your own games](#build-a-brand-with-your-own-games)
 - [Layout](#layout)
+- [Login](#login)
 - [Money](#money)
 - [Configuration](#configuration)
 - [Feature flags](#feature-flags)
@@ -160,6 +164,9 @@ published port (`127.0.0.1:10000`) and `centrifugo.proxy_endpoint` at
 | `realtime/` | `Transport` interface + transport-agnostic RPC `Router` (`Handle`, `JSON`, `ClientError`, error codes) |
 | `realtime/centrifugo/` | Driver: Centrifugo v6 (gRPC server API out, gRPC RPC proxy in, HS256 connection tokens) |
 | `auth/` | `Provider` interface (credential → `Identity`), users and their linked identities (`user_identities`, one per provider); `Users.Unlink` for admins, never a player RPC |
+| `auth/guest/` | Provider: play without an account; the client keeps a random secret, the server only its hash |
+| `auth/password/` | Provider: email and password (own tables, goose table `goose_auth_password`): argon2id, lockout after wrong passwords, sign-up routes, and email verification and reset through a brand-supplied `Send` |
+| `auth/oidc/` | Provider: any OpenID Connect ID token (JWKS, RS256/ES256); presets `Google`, `Apple`, `Microsoft`; SSO through Okta, Auth0, Keycloak, Entra ID, Cognito, Firebase |
 | `auth/telegram/` | Provider: Mini App initData. Also Login Widget validation, Mini App links, Bot API helpers, `ChatID` |
 | `auth/custom/` | Provider: a brand-signed HS256 JWT (`sub`, `aud`, `exp` ≤ 15 min ahead), for brands with their own accounts |
 | `fairness/` | Opt-in module for games of chance (`Register`: `seed_pairs` table, `seed.info`, `seed.rotate`): seed pairs sealed with AES-256-GCM, nonces, verifier-compatible hashes and floats, pot seeds |
@@ -215,6 +222,53 @@ is the worked example.
 To add a realtime driver, implement `realtime.Transport`. Client RPCs go to `Router.Call(ctx,
 method, user, data)`, where `user` is the transport's authenticated user, never a payload field.
 
+## Login
+
+A client logs in by posting a credential to `POST /auth/{provider}` and gets a realtime connection
+token back. Each provider is an `auth.Provider`, listed in `app.Drivers.Auth`; turn on as many as
+you like. A player can attach more logins to their account with the `auth.link` RPC (one per
+provider), so a guest can later add Google or a password and keep their progress.
+
+| Provider | Package | Credential posted |
+|---|---|---|
+| Guest | `guest.New()` | `{"secret": "<random, ≥ 22 base64url chars, kept on the device>"}` |
+| Email and password | `password.New(ctx, pool, password.Config{…})`, then `pw.Routes(a.HTTP)` | `{"email", "password"}`; sign-up, verify, forgot, reset routes under `/auth/password/` |
+| Google, Apple, Microsoft | `oidc.Google(clientIDs…)`, `oidc.Apple(…)`, `oidc.Microsoft(tenant, …)` | `{"id_token": "<from the provider's SDK>"}` |
+| Any OpenID Connect SSO | `oidc.New(oidc.Config{Name, Issuers, Audience})` | `{"id_token"}` |
+| Telegram Mini App | `telegram.New(botToken)` | `{"init_data": "<Telegram.WebApp.initData>"}` |
+| Your own accounts | `custom.New(custom.Config{Secret, Audience})` | `{"token": "<HS256 JWT your backend signed>"}` |
+
+```go
+google, err := oidc.Google("1234-web.apps.googleusercontent.com", "1234-android.apps.googleusercontent.com")
+pw, err := password.New(ctx, d.Pool, password.Config{Send: mailer.Send}) // Send: your email driver
+d.Auth = append(d.Auth, guest.New(), google, pw)
+a, err := app.New(ctx, cfg, d)
+pw.Routes(a.HTTP)
+```
+
+Every provider's rules are config with defaults (password length, lockout, token lifetime, whether
+an email must be verified, accepted issuers and client IDs, token age).
+
+**SAML and enterprise SSO.** Point an identity broker (Keycloak, Auth0, Okta, Entra ID, Cognito)
+at the SAML or LDAP directory and add the broker with `oidc.New`: the game gets one OIDC provider,
+the broker speaks SAML.
+
+**Write your own** for anything else (Discord, Steam, a console network, a partner's tokens):
+
+```go
+type Provider interface {
+	Name() string // the route, POST /auth/{name}, and Identity.Provider
+	// Verify returns auth.ErrInvalidCredential (wrapped or not) for anything it doesn't accept:
+	// the player gets 401. Any other error is a 500 and is logged.
+	Verify(ctx context.Context, credential json.RawMessage, now time.Time) (auth.Identity, error)
+}
+```
+
+`Identity.Subject` is the provider's stable ID for the person (never an email that can change);
+`Username`, `DisplayName` and `Lang` refresh the profile on every login; `Meta` reaches
+`App.OnLogin` hooks. Verify the credential's signature, issuer, audience and expiry yourself: the
+platform trusts what Verify returns. `auth/guest` and `auth/oidc` are worked examples.
+
 ## Money
 
 The ledger driver is the source of truth for balances; games store metadata only and never check a
@@ -241,9 +295,9 @@ move between players unless the brand opts in. Never change a currency's `Ledger
 
 ID layout, the same on every driver: user account `(ledger, user)`, system account
 `(0, ledger<<8 | kind)`, game operation transfer `(game<<8 | leg, row)`, spends and transfers
-`(ns<<32 | game<<8 | leg, row)` (also `DepositFor` and withdrawals), others `(ns<<32 …, row)`. The casino's TigerBeetle data uses fixed
-system account IDs and other namespaces, so moving the casino onto this platform needs a balance
-migration (or a compat layout); it can't reuse its cluster as-is.
+`(ns<<32 | game<<8 | leg, row)` (also `DepositFor` and withdrawals), others `(ns<<32 …, row)`. An existing
+TigerBeetle cluster with its own account IDs and namespaces needs a balance migration (or a compat
+layout) to move onto this platform; it can't be reused as-is.
 
 ## Configuration
 
@@ -261,7 +315,7 @@ reads `gamify.yaml` from the working directory, or the file `GAMIFY_CONFIG` name
 | `centrifugo.proxy_listen`, `proxy_endpoint`, `proxy_timeout` | where the app serves Centrifugo's RPC proxy, and how Centrifugo reaches it |
 | `centrifugo.namespaces` | the brand's channel namespaces (`name`, `presence`, `subscribe`: clients may subscribe), added to the platform's `user`, `online`, `feed` |
 | `centrifugo.rpc_namespaces`, `proxies` | optional RPC routing by namespace (`dice.bet` → `dice`): `rpc_namespaces` lists every namespace the app serves (the platform's too); each of `proxies` (`name`, `endpoint`, `namespaces`) sends its namespaces to another instance, e.g. single-instance rooms. Unset: every RPC to `proxy_endpoint` |
-| `http.addr`, `http.allowed_origins` | the game API and the Mini App's origins (`"*"` is refused) |
+| `http.addr`, `http.allowed_origins` | the game API and the clients' origins (`"*"` is refused) |
 | `metrics.addr` | Prometheus; keep it private, `off` disables |
 | `log.level` | `debug`, `info`, `warn`, `error` |
 
@@ -276,8 +330,13 @@ Env read by the sample `main` (see `.env.example`):
 | Variable | What |
 |---|---|
 | `DATABASE_URL`, `CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_SECRET` | secrets `gamify.yaml` references |
-| `TG_BOT_TOKEN` | Telegram login |
-| `AUTH_JWT_SECRET` (≥ 32 bytes), `AUTH_JWT_AUDIENCE` | brand-signed JWT login; at least one login provider |
+| `AUTH_GUEST=true` | guest login |
+| `AUTH_PASSWORD=true` | email and password login with sign-up (the sample sends no email, so no verification or reset) |
+| `AUTH_GOOGLE_CLIENT_IDS`, `AUTH_APPLE_CLIENT_IDS` | Sign in with Google / Apple (comma-separated client IDs) |
+| `AUTH_MICROSOFT_TENANT`, `AUTH_MICROSOFT_CLIENT_IDS` | Microsoft Entra ID |
+| `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_IDS`, `AUTH_OIDC_NAME` (default `sso`) | any other OpenID Connect provider |
+| `TG_BOT_TOKEN` | Telegram Mini App login |
+| `AUTH_JWT_SECRET` (≥ 32 bytes), `AUTH_JWT_AUDIENCE` | brand-signed JWT login. At least one login provider must be on |
 | `SEED_KEY` (`openssl rand -hex 32`), `SEED_KEY_ID` | seals fairness server seeds; bump the ID with a new key to rotate |
 | `CURRENCIES` | `code:ledger:minamount[:welcome[:decimals[:flags]]]`, comma-separated, e.g. `usd:1:1:0:2,coins:2:1:1000:0:t,usdt:3:1:0:6:w` (`decimals` display only, ≤ 18; `flags`: `t` transferable, `w` withdrawable, combined as `tw`, or omitted) |
 | `DEV_FAUCET` | `true` adds `wallet.faucet` (free test money) and a fake payment method `dev` that moves no real money: withdrawals of withdrawable currencies work end to end (every one auto-approved and paid at once); deposits only return an address, nothing ever pays it, so they are never credited. Never with real money |

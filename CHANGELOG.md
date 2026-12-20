@@ -15,9 +15,16 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 
 ### Added
 - `ledger.ErrPotOverflow`.
+- Login providers beyond Telegram, each opt-in:
+  - `auth/guest`: play without an account. The client keeps a random secret and posts it to `/auth/guest`; the server stores only its SHA-256 as the subject. Upgrade a guest with `auth.link`.
+  - `auth/oidc`: any OpenID Connect ID token, verified against the provider's JWKS (RS256, ES256) with issuer, audience (and `azp`), `exp`, `iat`, `nbf` and optional `MaxAge` checks. Presets `oidc.Google`, `oidc.Apple`, `oidc.Microsoft`; `oidc.New` for Okta, Auth0, Keycloak, Entra ID, Cognito, Firebase and SAML directories behind such a broker. The email is in `Identity.Meta` with `email_verified`.
+  - `auth/password`: email and password accounts in their own tables (goose table `goose_auth_password`). argon2id, a lockout after `MaxFails` wrong passwords, `Routes` for sign-up and, with a brand-supplied `Send`, email verification, forgot and reset with one-time hashed tokens; `RequireVerified` optional.
+- Sample binary: `AUTH_GUEST`, `AUTH_PASSWORD`, `AUTH_GOOGLE_CLIENT_IDS`, `AUTH_APPLE_CLIENT_IDS`, `AUTH_MICROSOFT_TENANT`/`_CLIENT_IDS`, `AUTH_OIDC_ISSUER`/`_CLIENT_IDS`/`_NAME`.
+- `docker-compose.yml`: `TG_BOT_TOKEN` is optional; the app gets the new `AUTH_*` variables.
+- README: gamify is presented as a backend for web, mobile, desktop and Telegram games, with a Login section on the providers and on writing your own `auth.Provider`.
 
 ### Upgrade notes
-- No migration and no breaking API change.
+- No breaking API change. `auth/password` adds a migration, run by `password.New` only when a brand uses it.
 - On Postgres, a post or void retried with a different amount now fails as it always did on TigerBeetle; a caller that relied on it passing has a bug to fix.
 
 ## [1.3.2] - 2026-11-19

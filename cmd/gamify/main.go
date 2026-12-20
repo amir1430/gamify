@@ -20,7 +20,11 @@ import (
 
 	"github.com/amir1430/gamify/admin"
 	"github.com/amir1430/gamify/app"
+	"github.com/amir1430/gamify/auth"
 	"github.com/amir1430/gamify/auth/custom"
+	"github.com/amir1430/gamify/auth/guest"
+	"github.com/amir1430/gamify/auth/oidc"
+	"github.com/amir1430/gamify/auth/password"
 	"github.com/amir1430/gamify/auth/telegram"
 	"github.com/amir1430/gamify/config"
 	"github.com/amir1430/gamify/config/drivers"
@@ -78,17 +82,9 @@ func run() error {
 		return err
 	}
 
-	// Login: Telegram when TG_BOT_TOKEN is set, a brand-signed JWT (aud AUTH_JWT_AUDIENCE) when
-	// AUTH_JWT_SECRET is; at least one.
-	if token := os.Getenv("TG_BOT_TOKEN"); token != "" {
-		d.Auth = append(d.Auth, telegram.New(token))
-	}
-	if secret := os.Getenv("AUTH_JWT_SECRET"); secret != "" {
-		p, err := custom.New(custom.Config{Secret: []byte(secret), Audience: env("AUTH_JWT_AUDIENCE")})
-		if err != nil {
-			return err
-		}
-		d.Auth = append(d.Auth, p)
+	pw, err := logins(ctx, &d)
+	if err != nil {
+		return err
 	}
 
 	ac := cfg.App()
@@ -96,6 +92,9 @@ func run() error {
 	a, err := app.New(ctx, ac, d)
 	if err != nil {
 		return err
+	}
+	if pw != nil {
+		pw.Routes(a.HTTP)
 	}
 	fair, err := fairness.Register(ctx, a, sealer)
 	if err != nil {
@@ -260,6 +259,67 @@ func parseCurrencies(s string) ([]ledger.CurrencyConfig, error) {
 			Welcome: welcome, Decimals: uint8(decimals), Transferable: strings.Contains(f[5], "t"), Withdrawable: strings.Contains(f[5], "w")})
 	}
 	return out, nil
+}
+
+// logins adds the login providers env turns on to d.Auth; at least one is required. It returns
+// the password provider, if on, for its sign-up routes.
+//
+//	TG_BOT_TOKEN                                 Telegram Mini App
+//	AUTH_JWT_SECRET, AUTH_JWT_AUDIENCE           a brand-signed JWT (custom)
+//	AUTH_GUEST=true                              guest play with a device secret
+//	AUTH_PASSWORD=true                           email and password (no verification or reset: the sample sends no email)
+//	AUTH_GOOGLE_CLIENT_IDS                       Sign in with Google (comma-separated client IDs)
+//	AUTH_APPLE_CLIENT_IDS                        Sign in with Apple (bundle and Services IDs)
+//	AUTH_MICROSOFT_TENANT, _CLIENT_IDS           Microsoft Entra ID
+//	AUTH_OIDC_NAME, _ISSUER, _CLIENT_IDS         any other OpenID Connect provider (Okta, Auth0, Keycloak…)
+func logins(ctx context.Context, d *app.Drivers) (*password.Provider, error) {
+	ids := func(k string) []string {
+		var out []string
+		for _, s := range strings.Split(os.Getenv(k), ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	add := func(p auth.Provider, err error) error {
+		if err == nil {
+			d.Auth = append(d.Auth, p)
+		}
+		return err
+	}
+	var errs []error
+	if token := os.Getenv("TG_BOT_TOKEN"); token != "" {
+		d.Auth = append(d.Auth, telegram.New(token))
+	}
+	if secret := os.Getenv("AUTH_JWT_SECRET"); secret != "" {
+		errs = append(errs, add(custom.New(custom.Config{Secret: []byte(secret), Audience: os.Getenv("AUTH_JWT_AUDIENCE")})))
+	}
+	if os.Getenv("AUTH_GUEST") == "true" {
+		d.Auth = append(d.Auth, guest.New())
+	}
+	if c := ids("AUTH_GOOGLE_CLIENT_IDS"); c != nil {
+		errs = append(errs, add(oidc.Google(c...)))
+	}
+	if c := ids("AUTH_APPLE_CLIENT_IDS"); c != nil {
+		errs = append(errs, add(oidc.Apple(c...)))
+	}
+	if t := os.Getenv("AUTH_MICROSOFT_TENANT"); t != "" {
+		errs = append(errs, add(oidc.Microsoft(t, ids("AUTH_MICROSOFT_CLIENT_IDS")...)))
+	}
+	if iss := os.Getenv("AUTH_OIDC_ISSUER"); iss != "" {
+		errs = append(errs, add(oidc.New(oidc.Config{Name: envOr("AUTH_OIDC_NAME", "sso"), Issuers: []string{iss},
+			Audience: ids("AUTH_OIDC_CLIENT_IDS")})))
+	}
+	var pw *password.Provider
+	if os.Getenv("AUTH_PASSWORD") == "true" {
+		var err error
+		if pw, err = password.New(ctx, d.Pool, password.Config{}); err != nil {
+			return nil, err
+		}
+		d.Auth = append(d.Auth, pw)
+	}
+	return pw, errors.Join(errs...)
 }
 
 func env(k string) string {

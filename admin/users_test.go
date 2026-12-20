@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"github.com/amir1430/gamify/internal/argon"
 	"strings"
 	"testing"
 
@@ -53,8 +54,8 @@ func TestCreateUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Role != "owner" || !checkPassword(u.PasswordHash, pw) || u.TotpSecret != nil || u.TotpLastStep != 0 {
-		t.Fatalf("stored %+v, password matches %v", u, checkPassword(u.PasswordHash, pw))
+	if u.Role != "owner" || !argon.Check(u.PasswordHash, pw) || u.TotpSecret != nil || u.TotpLastStep != 0 {
+		t.Fatalf("stored %+v, password matches %v", u, argon.Check(u.PasswordHash, pw))
 	}
 	if _, err := CreateUser(ctx, a.Pool, "OWNER@brand.example", RoleViewer); err == nil {
 		t.Fatal("duplicate email accepted")

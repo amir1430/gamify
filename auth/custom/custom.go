@@ -13,17 +13,16 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/amir1430/gamify/auth"
+	"github.com/amir1430/gamify/auth/internal/jwt"
 )
 
 // MinSecret is the shortest HS256 key accepted: the hash's own size (RFC 7518 3.2).
@@ -41,8 +40,6 @@ type Config struct {
 type Provider struct{ cfg Config }
 
 var _ auth.Provider = (*Provider)(nil)
-
-var b64 = base64.RawURLEncoding.Strict() // one encoding per token: no malleable signatures
 
 func New(cfg Config) (*Provider, error) {
 	if len(cfg.Secret) < MinSecret {
@@ -64,14 +61,14 @@ func (p *Provider) Verify(_ context.Context, credential json.RawMessage, now tim
 	var c struct {
 		Token string `json:"token"`
 	}
-	if err := strictJSON(credential, &c); err != nil || c.Token == "" {
+	if err := jwt.StrictJSON(credential, &c); err != nil || c.Token == "" {
 		return auth.Identity{}, invalid("want {\"token\": …}")
 	}
 	parts := strings.Split(c.Token, ".")
 	if len(parts) != 3 || strings.ContainsAny(c.Token, "\r\n") {
 		return auth.Identity{}, invalid("not a JWT")
 	}
-	sig, err := b64.DecodeString(parts[2])
+	sig, err := jwt.B64.DecodeString(parts[2])
 	if err != nil {
 		return auth.Identity{}, invalid("bad signature encoding")
 	}
@@ -81,22 +78,22 @@ func (p *Provider) Verify(_ context.Context, credential json.RawMessage, now tim
 	if !hmac.Equal(m.Sum(nil), sig) {
 		return auth.Identity{}, invalid("bad signature")
 	}
-	header, err := fields(parts[0])
-	if err != nil || len(header) > 2 || str(header["alg"]) != "HS256" || (header["typ"] != nil && str(header["typ"]) != "JWT") ||
+	header, err := jwt.Fields(parts[0])
+	if err != nil || len(header) > 2 || jwt.Str(header["alg"]) != "HS256" || (header["typ"] != nil && jwt.Str(header["typ"]) != "JWT") ||
 		(len(header) == 2 && header["typ"] == nil) {
 		return auth.Identity{}, invalid(`header must be {"alg":"HS256"} (typ "JWT" allowed)`)
 	}
-	claims, err := fields(parts[1])
+	claims, err := jwt.Fields(parts[1])
 	if err != nil {
 		return auth.Identity{}, invalid("bad claims")
 	}
-	sub := str(claims["sub"])
-	exp, expOK := date(claims["exp"])
-	nbf, nbfOK := date(claims["nbf"])
+	sub := jwt.Str(claims["sub"])
+	exp, expOK := jwt.Date(claims["exp"])
+	nbf, nbfOK := jwt.Date(claims["nbf"])
 	switch {
-	case !utf8.Valid(claims["sub"]) || !printable(sub): // decoding would turn bad bytes into U+FFFD
+	case !utf8.Valid(claims["sub"]) || !jwt.Printable(sub): // decoding would turn bad bytes into U+FFFD
 		return auth.Identity{}, invalid("sub is required: printable UTF-8, at most 255 bytes")
-	case !audience(claims["aud"], p.cfg.Audience):
+	case !jwt.Audience(claims["aud"], p.cfg.Audience):
 		return auth.Identity{}, invalid("aud must contain " + strconv.Quote(p.cfg.Audience))
 	case !expOK:
 		return auth.Identity{}, invalid("exp is required")
@@ -107,100 +104,8 @@ func (p *Provider) Verify(_ context.Context, credential json.RawMessage, now tim
 	case claims["nbf"] != nil && (!nbfOK || now.Add(Leeway).Before(nbf)):
 		return auth.Identity{}, invalid("not valid yet")
 	}
-	return auth.Identity{Provider: p.Name(), Subject: sub, Username: str(claims["preferred_username"]),
-		DisplayName: str(claims["name"]), Lang: str(claims["locale"])}, nil
+	return auth.Identity{Provider: p.Name(), Subject: sub, Username: jwt.Str(claims["preferred_username"]),
+		DisplayName: jwt.Str(claims["name"]), Lang: jwt.Str(claims["locale"])}, nil
 }
 
 func invalid(why string) error { return fmt.Errorf("%w: %s", auth.ErrInvalidCredential, why) }
-
-// fields decodes a token part into its members by exact name (encoding/json would match "ALG" to
-// alg). Duplicate names are refused.
-func fields(part string) (map[string]json.RawMessage, error) {
-	b, err := b64.DecodeString(part)
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil, errors.New("not an object")
-	}
-	out := map[string]json.RawMessage{}
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return nil, err
-		}
-		name := t.(string)
-		if _, dup := out[name]; dup {
-			return nil, fmt.Errorf("duplicate %q", name)
-		}
-		out[name] = v
-	}
-	if _, err := dec.Token(); err != nil || dec.More() {
-		return nil, errors.New("trailing data")
-	}
-	return out, nil
-}
-
-// str is a JSON string member, or "" when it's missing or not a string.
-func str(v json.RawMessage) string {
-	var s string
-	if json.Unmarshal(v, &s) != nil {
-		return ""
-	}
-	return s
-}
-
-// date reads a NumericDate within a sane range (years 1970..5138).
-func date(v json.RawMessage) (time.Time, bool) {
-	f, err := strconv.ParseFloat(string(v), 64)
-	if v == nil || err != nil || f <= 0 || f >= 1e11 {
-		return time.Time{}, false
-	}
-	return time.Unix(int64(f), 0), true
-}
-
-func audience(v json.RawMessage, want string) bool {
-	if str(v) == want {
-		return true
-	}
-	var list []string
-	if json.Unmarshal(v, &list) != nil {
-		return false
-	}
-	for _, a := range list {
-		if a == want {
-			return true
-		}
-	}
-	return false
-}
-
-// printable: a subject must be a stable, loggable key (no NUL for Postgres, no U+FFFD collisions).
-func printable(s string) bool {
-	if s == "" || len(s) > 255 || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
-
-func strictJSON(b []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if dec.More() {
-		return errors.New("trailing data")
-	}
-	return nil
-}

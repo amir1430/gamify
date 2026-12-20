@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"github.com/amir1430/gamify/internal/argon"
 	"net/http"
 	"strconv"
 	"strings"
@@ -201,13 +202,13 @@ func (adm *Admin) changePassword(w http.ResponseWriter, r *http.Request, s *sess
 	if err != nil {
 		return err
 	}
-	if !checkPassword(u.PasswordHash, b.Current) {
+	if !argon.Check(u.PasswordHash, b.Current) {
 		return errInvalidPassword
 	}
 	if utf8.RuneCountInString(b.New) < minPasswordLen {
 		return errWeakPassword
 	}
-	hash, err := hashPassword(b.New)
+	hash, err := argon.Hash(b.New)
 	if err != nil {
 		return err
 	}

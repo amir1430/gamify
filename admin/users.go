@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/amir1430/gamify/internal/argon"
 	"math/big"
 	"net/netip"
 	"strings"
@@ -67,7 +68,7 @@ func newCredentials() (password, hash string, err error) {
 	if password, err = randomPassword(); err != nil {
 		return "", "", err
 	}
-	if hash, err = hashPassword(password); err != nil {
+	if hash, err = argon.Hash(password); err != nil {
 		return "", "", err
 	}
 	return password, hash, nil

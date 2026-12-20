@@ -1,4 +1,4 @@
-package admin
+package argon
 
 import (
 	"fmt"
@@ -9,20 +9,20 @@ import (
 )
 
 func TestPassword(t *testing.T) {
-	h, err := hashPassword("correct horse")
+	h, err := Hash("correct horse")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
 		t.Fatalf("hash %q", h)
 	}
-	if !checkPassword(h, "correct horse") {
+	if !Check(h, "correct horse") {
 		t.Fatal("right password refused")
 	}
-	if checkPassword(h, "correct horsE") {
+	if Check(h, "correct horsE") {
 		t.Fatal("wrong password accepted")
 	}
-	h2, err := hashPassword("correct horse")
+	h2, err := Hash("correct horse")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestPassword(t *testing.T) {
 		t.Fatal("two hashes of the same password are equal")
 	}
 	for _, bad := range []string{"", "$argon2id$", "$argon2i$v=19$m=19456,t=2,p=1$AAAA$AAAA", h + "$x", strings.Replace(h, "m=19456", "m=x", 1)} {
-		if checkPassword(bad, "correct horse") {
+		if Check(bad, "correct horse") {
 			t.Fatalf("malformed hash %q accepted", bad)
 		}
 	}
@@ -41,7 +41,7 @@ func TestPasswordParamCaps(t *testing.T) {
 	for _, bad := range []string{
 		"$argon2id$v=19$m=2097153,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 	} {
-		if checkPassword(bad, "x") {
+		if Check(bad, "x") {
 			t.Fatalf("%q accepted", bad)
 		}
 	}
@@ -49,13 +49,13 @@ func TestPasswordParamCaps(t *testing.T) {
 	salt := []byte("0123456789abcdef")
 	key := argon2.IDKey([]byte("x"), salt, 17, 8, 1, 32)
 	slow := fmt.Sprintf("$argon2id$v=19$m=8,t=17,p=1$%s$%s", b64.EncodeToString(salt), b64.EncodeToString(key))
-	if checkPassword(slow, "x") {
+	if Check(slow, "x") {
 		t.Fatal("t=17 accepted")
 	}
-	if ok := fmt.Sprintf("$argon2id$v=19$m=8,t=16,p=1$%s$%s", b64.EncodeToString(salt), b64.EncodeToString(argon2.IDKey([]byte("x"), salt, 16, 8, 1, 32))); !checkPassword(ok, "x") {
+	if ok := fmt.Sprintf("$argon2id$v=19$m=8,t=16,p=1$%s$%s", b64.EncodeToString(salt), b64.EncodeToString(argon2.IDKey([]byte("x"), salt, 16, 8, 1, 32))); !Check(ok, "x") {
 		t.Fatal("t=16 refused")
 	}
-	if !checkPassword(dummyHash, "gamify-admin-dummy-password") {
+	if !Check(Dummy, "gamify-admin-dummy-password") {
 		t.Fatal("dummy hash is malformed: an unknown email would be faster than a wrong password")
 	}
 }
