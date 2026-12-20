@@ -3,7 +3,7 @@
 gamify ships no games. It gives every game the same parts: users and logins, money
 (`*ledger.Ledger`), realtime RPCs, limits, the admin console and, for games of chance, provable
 fairness. Your game is a Go package in your brand's repo, next to your `main`. It owns its rules
-and its tables, registers its RPCs on the app, and moves money only through the ledger. A casino
+and its tables, registers its RPCs on the app, and moves money only through the ledger. A dice
 round, a paid tournament, a battle-and-build match, an endless runner: all of them follow the
 same steps.
 

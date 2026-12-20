@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"github.com/amir1430/gamify/internal/argon"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,10 +24,6 @@ const maxLoginFails = 5
 // maxLogins caps login attempts in flight in this process (both routes): each runs argon2id and
 // briefly holds a connection of the app's shared pool, so a flood of logins can't drain it.
 const maxLogins = 4
-
-// dummyHash is checked for an unknown email so the response takes as long as a wrong password and
-// doesn't reveal which emails exist. Same parameters as hashPassword.
-const dummyHash = "$argon2id$v=19$m=19456,t=2,p=1$ZhL5ZOvjchM96r8hCa6bJQ$1byBCwfv2BUPUAAVVTxDAb/B7tXrdadf1Uv9BkwQYeo"
 
 var (
 	errInvalidLogin = &apiError{http.StatusUnauthorized, "invalid_login", "wrong email, password or code"}
@@ -74,9 +71,9 @@ func (adm *Admin) login(w http.ResponseWriter, r *http.Request, _ *session) erro
 		func(u store.AdminUser, found bool) string {
 			switch {
 			case !found:
-				checkPassword(dummyHash, req.Password)
+				argon.Check(argon.Dummy, req.Password)
 				return "unknown"
-			case !checkPassword(u.PasswordHash, req.Password):
+			case !argon.Check(u.PasswordHash, req.Password):
 				return "password"
 			}
 			return ""

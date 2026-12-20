@@ -1,4 +1,5 @@
-package admin
+// Package argon hashes passwords with argon2id as PHC strings, for every module that stores one.
+package argon
 
 import (
 	"crypto/rand"
@@ -26,8 +27,12 @@ const (
 
 var b64 = base64.RawStdEncoding
 
-// hashPassword returns an argon2id PHC string.
-func hashPassword(pw string) (string, error) {
+// Dummy is a valid hash (of "gamify-admin-dummy-password") to Check when the account is unknown, so
+// the response takes as long as a wrong password and doesn't reveal which accounts exist.
+const Dummy = "$argon2id$v=19$m=19456,t=2,p=1$ZhL5ZOvjchM96r8hCa6bJQ$1byBCwfv2BUPUAAVVTxDAb/B7tXrdadf1Uv9BkwQYeo"
+
+// Hash returns an argon2id PHC string.
+func Hash(pw string) (string, error) {
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -37,8 +42,8 @@ func hashPassword(pw string) (string, error) {
 		argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
 }
 
-// checkPassword reports whether pw matches the PHC string hash. Any malformed hash is false.
-func checkPassword(hash, pw string) bool {
+// Check reports whether pw matches the PHC string hash. Any malformed hash is false.
+func Check(hash, pw string) bool {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v="+strconv.Itoa(argon2.Version) {
 		return false

@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"github.com/amir1430/gamify/internal/argon"
 	"strconv"
 	"testing"
 
@@ -106,7 +107,7 @@ func TestMePassword(t *testing.T) {
 	if err := a.Pool.QueryRow(context.Background(), `SELECT password_hash FROM admin_users WHERE email = 'op@brand.example'`).Scan(&hash); err != nil {
 		t.Fatal(err)
 	}
-	if !checkPassword(hash, "a-long-enough-password") {
+	if !argon.Check(hash, "a-long-enough-password") {
 		t.Fatal("new password not stored")
 	}
 }
