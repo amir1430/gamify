@@ -104,7 +104,7 @@ func TestFlagsConsole(t *testing.T) {
 	}
 	// The version rides in the forms but isn't shown.
 	st, body = op.Do("GET", "/api/views", nil)
-	if !strings.Contains(fmt.Sprint(body), "map[hidden:true key:version") {
+	if st != 200 || !strings.Contains(fmt.Sprint(body), "map[hidden:true key:version") {
 		t.Fatalf("version field not hidden: %v", body)
 	}
 	st, body = viewer.Do("GET", "/api/views/flags/"+id, nil)

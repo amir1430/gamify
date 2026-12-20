@@ -200,7 +200,7 @@ func TestNumberRuleAllowsNoOverflow(t *testing.T) {
 		{r, 0, math.MinInt64, 0, false},
 		{r, math.MinInt64 + 1, 1, 0, false},
 		{r, math.MaxInt64, math.MinInt64, 0, false},
-		{r, 3, 1, -time.Hour, true}, // a negative wait doesn't narrow below Diff
+		{r, 3, 1, -time.Hour, true},                              // a negative wait doesn't narrow below Diff
 		{forever, math.MaxInt64, math.MinInt64, time.Hour, true}, // widen saturates instead of wrapping negative
 		{NumberRule{Diff: -1, Widen: 1, Every: time.Second}, 1, 1, 0, false},
 		{NumberRule{Diff: -1, Widen: 1, Every: time.Second}, 1, 1, time.Second, true},
