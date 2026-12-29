@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/amir1430/gamify/internal/safe"
 	"github.com/amir1430/gamify/ledger"
 )
 
@@ -71,7 +72,7 @@ func (s *Service) runReceiver(ctx context.Context, name string) error {
 	r := s.running[name]
 	s.healthOf(name, "deposit").running = true
 	s.mu.Unlock()
-	err := r.Run(ctx, &Host{Mux: s.a.HTTP, Method: name, s: s})
+	err := safe.Do(ctx, "payments receiver "+name, func() error { return r.Run(ctx, &Host{Mux: s.a.HTTP, Method: name, s: s}) })
 	if ctx.Err() != nil { // shutdown, not a failure
 		s.mu.Lock()
 		s.healthOf(name, "deposit").running = false

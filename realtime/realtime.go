@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/amir1430/gamify/internal/safe"
 	"github.com/amir1430/gamify/metrics"
 )
 
@@ -107,7 +108,8 @@ func (r *Router) Methods() []string {
 }
 
 // Call serves one RPC for user (the transport's authenticated user ID, "" = none) and returns
-// the result or the error for the client.
+// the result or the error for the client. A panic in the handler or a check fails this call only:
+// it is logged with its stack and the client gets CodeInternal.
 func (r *Router) Call(ctx context.Context, method, user string, data []byte) ([]byte, *ClientError) {
 	h, ok := r.methods[method]
 	if !ok {
@@ -128,21 +130,26 @@ func (r *Router) call(ctx context.Context, method, user string, data []byte, h H
 	if user == "" || err != nil {
 		return nil, &ClientError{Code: CodeUnauthenticated, Message: "unauthenticated"}
 	}
-	if r.Check != nil {
-		err = r.Check(ctx, userID, method)
-	}
-	if err == nil && r.CheckData != nil {
-		err = r.CheckData(ctx, userID, method, data)
-	}
 	var out []byte
-	if err == nil {
-		out, err = h(ctx, userID, data)
-	}
+	err = safe.Do(ctx, "rpc "+method, func() (err error) {
+		if r.Check != nil {
+			err = r.Check(ctx, userID, method)
+		}
+		if err == nil && r.CheckData != nil {
+			err = r.CheckData(ctx, userID, method, data)
+		}
+		if err == nil {
+			out, err = h(ctx, userID, data)
+		}
+		return err
+	})
 	if err != nil {
 		if ce, ok := errors.AsType[*ClientError](err); ok {
 			return nil, ce
 		}
-		slog.ErrorContext(ctx, "rpc failed", "method", method, "user", user, "err", err)
+		if !errors.Is(err, safe.ErrPanic) { // logged, with its stack
+			slog.ErrorContext(ctx, "rpc failed", "method", method, "user", user, "err", err)
+		}
 		return nil, &ClientError{Code: CodeInternal, Message: "internal error"}
 	}
 	return out, nil

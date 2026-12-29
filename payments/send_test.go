@@ -221,6 +221,35 @@ func TestSendErrorNeverVoids(t *testing.T) {
 	}
 }
 
+type panicSender struct{ paymentstest.Sender }
+
+func (*panicSender) Name() string { return "wire" }
+
+func (*panicSender) Send(context.Context, payments.Payout) (payments.Result, error) { panic("boom") }
+
+// A Sender's panic says nothing about the payout: the withdrawal stays sending and held.
+func TestSendPanicNeverVoids(t *testing.T) {
+	a := apptest.New(t, apptest.WithCurrencies(
+		ledger.CurrencyConfig{Code: "usdt", Ledger: 3, MinAmount: 1, Decimals: 6, Withdrawable: true}))
+	s, err := payments.Register(context.Background(), a.App, shortLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sender("usdt", &panicSender{}, payments.WithdrawLimits{Min: 1, Max: 1000, AutoApproveUpTo: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	u := a.User("ann")
+	a.Fund(u, "usdt", 1000)
+	w := mustWd(t, a, u, "k", 400)
+	payments.WaitSends(s)
+	if g := status(t, s, w.ID); g.Status != "sending" || settled(t, a, w.ID) || a.Balance(u, "usdt") != 600 {
+		t.Fatalf("%+v settled %v balance %d", g, settled(t, a, w.ID), a.Balance(u, "usdt"))
+	}
+	if h := s.Health(); len(h) != 1 || h[0].LastError == "" {
+		t.Fatalf("health %+v", h)
+	}
+}
+
 func TestUnknownResends(t *testing.T) {
 	snd := &countSender{Sender: &paymentstest.Sender{}}
 	snd.SetErr(errors.New("timeout"))

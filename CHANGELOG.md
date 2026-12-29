@@ -5,6 +5,22 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 
 ## Unreleased
 
+## [1.4.1] - 2026-12-29
+
+### Fixed
+- A panic in a brand's code no longer ends the process for every player. It is logged at Error as `panic`, with `in` (where) and `stack`, and:
+  - an RPC handler, `Router.Check` or `CheckData`: that call answers 1000 (`CodeInternal`), counted in `gamify_rpc_total` like any other;
+  - an `App.Reconcile` job: the other jobs run, and it runs again on the next pass;
+  - an `App.Loop` function: it runs again on the next tick;
+  - an `App.Go` worker: restarted with the same backoff as one that returned;
+  - `payments`: a `Receiver.Run` is restarted and a `Sender` call counts as an error (the withdrawal stays `sending`, never voided). Both show in `Service.Health`.
+
+  Goroutines a brand starts itself with `go` are still its own to recover.
+
+### Upgrade notes
+- Release locks with `defer` in this code: the process now outlives a panic, and so does a lock it left taken.
+- In tests, `Router.Call` (`apptest.Call`) answers a panicking handler with 1000 and the stack in the log. `App.RunReconcile` (`apptest`'s `ReconcileNow`) still panics.
+
 ## [1.4.0] - 2026-12-20
 
 ### Fixed
