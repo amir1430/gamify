@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/amir1430/gamify/internal/safe"
 	"github.com/amir1430/gamify/ledger"
 	"github.com/amir1430/gamify/payments/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -53,11 +54,15 @@ func (s *Service) advance(ctx context.Context, id int64) error {
 		cancel()
 	}
 	var res Result
-	if from == "approved" {
-		res, err = snd.Send(call, p)
-	} else if res, err = snd.Status(call, id); err == nil && res.State == StateUnknown {
-		res, err = snd.Send(call, p)
-	}
+	// A driver's panic is an error like any other: the outcome is unknown, so the row stays sending.
+	err = safe.Do(ctx, "payments sender "+r.Method, func() (err error) {
+		if from == "approved" {
+			res, err = snd.Send(call, p)
+		} else if res, err = snd.Status(call, id); err == nil && res.State == StateUnknown {
+			res, err = snd.Send(call, p)
+		}
+		return err
+	})
 	s.note(r.Method, "withdraw", err)
 	if err != nil {
 		return fmt.Errorf("payments: withdrawal %d: %w", id, err) // stays sending: never voided

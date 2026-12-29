@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/amir1430/gamify/app"
+	"github.com/amir1430/gamify/internal/safe"
 	"github.com/amir1430/gamify/ledger"
 	"github.com/amir1430/gamify/payments/internal/store"
 	"github.com/amir1430/gamify/realtime"
@@ -270,7 +271,9 @@ func (s *Service) Advance(ctx context.Context, id int64) {
 func (s *Service) AdvanceAsync(id int64) { s.goAdvance(context.Background(), id) }
 
 func (s *Service) goAdvance(ctx context.Context, id int64) {
-	s.sending.Go(func() { s.Advance(ctx, id) })
+	s.sending.Go(func() {
+		_ = safe.Do(ctx, "payments advance withdrawal", func() error { s.Advance(ctx, id); return nil })
+	})
 }
 
 // Wait waits for the background sends (the withdraw RPC's and AdvanceAsync's): for brands' tests,

@@ -22,6 +22,7 @@ import (
 	"github.com/amir1430/gamify/auth"
 	"github.com/amir1430/gamify/db"
 	"github.com/amir1430/gamify/gameconfig"
+	"github.com/amir1430/gamify/internal/safe"
 	"github.com/amir1430/gamify/ledger"
 	"github.com/amir1430/gamify/metrics"
 	"github.com/amir1430/gamify/realtime"
@@ -148,14 +149,14 @@ func (a *App) LoginCheck(f func(ctx context.Context, userID int64) error) {
 }
 
 // Loop registers f to run every `every` while Run is going (a module's own ticker, like a matcher).
-// Call it before Run: Run reads the list without a lock.
+// A run that panics is logged and the next one still comes. Call it before Run: Run reads the list without a lock.
 func (a *App) Loop(every time.Duration, f func(context.Context)) {
 	a.loops = append(a.loops, loop{every, f})
 }
 
 // Go runs f in its own goroutine from Run, with Run's context (a module's long-lived worker, like a
-// payment receiver). When f returns before shutdown it is logged and restarted after a backoff of
-// 1 s, doubling to 1 min. Call it before Run: Run reads the list without a lock.
+// payment receiver). When f returns or panics before shutdown it is logged and restarted after a
+// backoff of 1 s, doubling to 1 min. Call it before Run: Run reads the list without a lock.
 func (a *App) Go(name string, f func(ctx context.Context) error) {
 	a.goers = append(a.goers, goer{name, f})
 }
@@ -172,7 +173,7 @@ func (g goer) run(ctx context.Context) {
 	wait := goBackoff
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := g.f(ctx)
+		err := safe.Do(ctx, "worker "+g.name, func() error { return g.f(ctx) })
 		if ctx.Err() != nil {
 			return
 		}
@@ -194,11 +195,23 @@ type loop struct {
 	f     func(context.Context)
 }
 
-// RunReconcile runs every registered reconcile job once (Run does it every ReconcileEvery).
+// RunReconcile runs every registered reconcile job once. A job's panic reaches the caller, so a
+// test sees it; Run, which does the same every ReconcileEvery, logs it and goes on to the next job.
 func (a *App) RunReconcile(ctx context.Context) {
 	for _, f := range a.reconcile {
 		f(ctx)
 	}
+}
+
+func (a *App) reconcilePass(ctx context.Context) {
+	for _, f := range a.reconcile {
+		try(ctx, "reconcile", f)
+	}
+}
+
+// try runs f, logging a panic instead of ending the process.
+func try(ctx context.Context, what string, f func(context.Context)) {
+	_ = safe.Do(ctx, what, func() error { f(ctx); return nil })
 }
 
 // Balances reads the user's balances and pushes them to their other tabs.
@@ -366,7 +379,7 @@ func (a *App) Run(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				a.RunReconcile(ctx)
+				a.reconcilePass(ctx)
 			}
 		}
 	}()
@@ -379,7 +392,7 @@ func (a *App) Run(ctx context.Context) error {
 				case <-ctx.Done():
 					return
 				case <-t.C:
-					l.f(ctx)
+					try(ctx, "loop", l.f)
 				}
 			}
 		}()

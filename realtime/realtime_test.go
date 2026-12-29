@@ -53,3 +53,22 @@ func TestBroadcast(t *testing.T) {
 		t.Fatalf("no channels: err %v, calls %d", err, b.calls)
 	}
 }
+
+// A panic fails its own call, with nothing of it told to the client.
+func TestCallRecovers(t *testing.T) {
+	ctx := context.Background()
+	r := realtime.NewRouter()
+	r.Handle("x.panic", func(context.Context, int64, []byte) ([]byte, error) { panic("secret") })
+	r.Handle("x.ok", func(_ context.Context, _ int64, b []byte) ([]byte, error) { return b, nil })
+	want := realtime.ClientError{Code: realtime.CodeInternal, Message: "internal error"}
+	if out, err := r.Call(ctx, "x.panic", "1", nil); out != nil || err == nil || *err != want {
+		t.Fatalf("panicking handler: %q %v", out, err)
+	}
+	if out, err := r.Call(ctx, "x.ok", "1", []byte("{}")); err != nil || string(out) != "{}" {
+		t.Fatalf("next call: %q %v", out, err)
+	}
+	r.Check = func(context.Context, int64, string) error { panic("secret") }
+	if out, err := r.Call(ctx, "x.ok", "1", nil); out != nil || err == nil || *err != want {
+		t.Fatalf("panicking check: %q %v", out, err)
+	}
+}
