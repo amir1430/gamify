@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/amir1430/gamify/apptest"
+	"github.com/amir1430/gamify/ledger"
 	"github.com/amir1430/gamify/payments"
 	"github.com/amir1430/gamify/payments/paymentstest"
 	"github.com/amir1430/gamify/realtime"
@@ -228,6 +229,36 @@ func TestApproveConcurrentFirst(t *testing.T) {
 	}
 	if g := status(t, s, w.ID); g.Status != "requested" {
 		t.Fatalf("%+v", g)
+	}
+}
+
+// Approve uses only its transaction's connection. With a second one from the pool, as many approvals
+// at once as the pool has connections would wait for each other forever.
+func TestApproveOneConnection(t *testing.T) {
+	a := apptest.New(t, apptest.WithMaxConns(1), apptest.WithCurrencies(
+		ledger.CurrencyConfig{Code: "usdt", Ledger: 3, MinAmount: 1, Decimals: 6, Withdrawable: true}))
+	s, err := payments.Register(context.Background(), a.App, payments.Config{Tick: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sender("usdt", &paymentstest.Sender{Method: "wire"}, payments.WithdrawLimits{}); err != nil {
+		t.Fatal(err)
+	}
+	// The console's limits still count: read in the transaction, not skipped.
+	if err := inTx(t, a, func(tx pgx.Tx) error {
+		return s.SetLimits(context.Background(), tx, "usdt", "wire", nil, &payments.WithdrawLimits{SecondApprovalAbove: 100})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	u := a.User("ann")
+	a.Fund(u, "usdt", 1000)
+	w := mustWd(t, a, u, "k", 500)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for admin, want := range []string{"requested", "approved"} {
+		if err := inTx(t, a, func(tx pgx.Tx) (e error) { w, e = s.Approve(ctx, tx, w.ID, int64(admin+1)); return }); err != nil || w.Status != want {
+			t.Fatalf("admin %d: %+v %v, want %s", admin+1, w, err, want)
+		}
 	}
 }
 

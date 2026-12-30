@@ -13,6 +13,7 @@ import (
 	"github.com/amir1430/gamify/admin"
 	"github.com/amir1430/gamify/ledger"
 	"github.com/amir1430/gamify/payments"
+	"github.com/amir1430/gamify/payments/internal/store"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -115,7 +116,10 @@ func withdrawals(s *payments.Service) admin.View {
 	// act runs one change of a withdrawal and returns the console's before and after.
 	act := func(do func(ctx context.Context, tx pgx.Tx, c admin.Call) (payments.Withdrawal, error)) func(context.Context, pgx.Tx, admin.Call) (any, any, error) {
 		return func(ctx context.Context, tx pgx.Tx, c admin.Call) (any, any, error) {
-			before, err := s.Get(ctx, c.ID)
+			before, err := store.New(tx).GetWithdrawal(ctx, c.ID) // not s.Get: tx already holds a connection
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = payments.ErrNotFound
+			}
 			if err != nil {
 				return nil, nil, refusal(err)
 			}

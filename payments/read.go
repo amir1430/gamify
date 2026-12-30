@@ -187,7 +187,7 @@ func (s *Service) Approve(ctx context.Context, tx pgx.Tx, id, adminID int64) (Wi
 	if r.Status != "requested" {
 		return Withdrawal{}, ErrWrongStatus
 	}
-	_, l, err := s.Limits(ctx, ledger.Currency(r.Currency), r.Method)
+	_, l, err := s.limits(ctx, q, ledger.Currency(r.Currency), r.Method)
 	if err != nil { // incl. a method since removed: the second-approval rule is unknown, so never approve
 		return Withdrawal{}, err
 	}
