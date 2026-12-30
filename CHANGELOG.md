@@ -5,6 +5,8 @@ versions: [semver](https://semver.org). Upgrade notes call out migrations and AP
 
 ## Unreleased
 
+## [1.4.2] - 2026-12-30
+
 ### Fixed
 - `payments`: approving a withdrawal no longer takes a second pool connection inside its transaction. `Service.Approve` read the method's limits, and the console's withdrawal actions the row's status before the change, on the pool, so as many of them at once as `max_conns` waited for each other forever, and everything else that needed Postgres with them. Both now read in the transaction.
 
