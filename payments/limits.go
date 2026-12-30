@@ -31,6 +31,12 @@ func (l WithdrawLimits) validate() error {
 // Limits returns the method's limits: the Go defaults it was registered with, each side replaced
 // whole by the console's row when there is one.
 func (s *Service) Limits(ctx context.Context, c ledger.Currency, method string) (DepositLimits, WithdrawLimits, error) {
+	return s.limits(ctx, s.q, c, method)
+}
+
+// limits is Limits on q: inside a transaction pass the transaction's, as taking a second connection
+// from the pool there deadlocks once every connection is held by a caller doing the same.
+func (s *Service) limits(ctx context.Context, q *store.Queries, c ledger.Currency, method string) (DepositLimits, WithdrawLimits, error) {
 	k := key{c, method}
 	s.mu.Lock()
 	d, dok := s.deposit[k]
@@ -39,7 +45,7 @@ func (s *Service) Limits(ctx context.Context, c ledger.Currency, method string) 
 	if !dok && !wok {
 		return d, w, ErrUnknownMethod
 	}
-	row, err := s.q.GetLimits(ctx, store.GetLimitsParams{Currency: string(c), Method: method})
+	row, err := q.GetLimits(ctx, store.GetLimitsParams{Currency: string(c), Method: method})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, w, nil
 	}

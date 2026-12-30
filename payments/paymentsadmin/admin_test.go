@@ -2,6 +2,7 @@ package paymentsadmin_test
 
 import (
 	"context"
+	"log"
 	"strconv"
 	"testing"
 	"time"
@@ -25,10 +26,10 @@ type env struct {
 }
 
 // setup: usdt "wire" (fee 10, manual approval, second approver above 500) and deposit "chain".
-func setup(t *testing.T) env {
+func setup(t *testing.T, opts ...apptest.Option) env {
 	t.Helper()
-	a, ctx := apptest.New(t, apptest.WithCurrencies(
-		ledger.CurrencyConfig{Code: "usdt", Ledger: 3, MinAmount: 1, Decimals: 6, Withdrawable: true})), context.Background()
+	a, ctx := apptest.New(t, append(opts, apptest.WithCurrencies(
+		ledger.CurrencyConfig{Code: "usdt", Ledger: 3, MinAmount: 1, Decimals: 6, Withdrawable: true}))...), context.Background()
 	s, err := payments.Register(ctx, a.App, payments.Config{Lease: time.Millisecond, Tick: time.Hour})
 	if err != nil {
 		t.Fatal(err)
@@ -363,5 +364,28 @@ func TestAlertsAndStatus(t *testing.T) {
 	chain := rows[0].(map[string]any)
 	if chain["method"] != "chain" || chain["kind"] != "deposit" || chain["currencies"] != "usdt" || chain["running"] != false {
 		t.Fatalf("chain = %v", chain)
+	}
+}
+
+// Approving from the console takes one connection too, not a second inside the action's transaction.
+func TestApproveOneConnection(t *testing.T) {
+	e := setup(t, apptest.WithMaxConns(1))
+	id := e.withdraw(t, "k", 100)
+	code := make(chan int, 1)
+	go func() {
+		c, _ := e.act(e.op, id, "approve", nil)
+		code <- c
+	}()
+	select {
+	case c := <-code:
+		if c != 204 {
+			t.Fatalf("approve: %d", c)
+		}
+	case <-time.After(5 * time.Second):
+		log.Fatal("approve waits for a second connection") // exits: a cleanup would wait for the stuck request
+	}
+	e.s.Wait()
+	if st := e.status(t, id); st != "paid" {
+		t.Fatalf("status %s", st)
 	}
 }
